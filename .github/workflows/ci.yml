@@ -1,4 +1,5 @@
-﻿name: Backend Continuous Integration
+﻿
+name: Backend Continuous Integration
 
 on:
   push:
@@ -13,18 +14,20 @@ on:
       - main
       - develop
 
+  workflow_dispatch:
+
 permissions:
   contents: read
 
 jobs:
-  build-and-test:
-    name: Build and Test
+  build:
+    name: Build
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout source code
         uses: actions/checkout@v4
-        
+
       - name: Security check before build
         shell: bash
         run: |
@@ -59,7 +62,6 @@ jobs:
 
           echo "Repository security checks passed"
 
-
       - name: Setup .NET 10
         uses: actions/setup-dotnet@v4
         with:
@@ -71,5 +73,83 @@ jobs:
       - name: Build solution
         run: dotnet build AutoServiceAW.sln --configuration Release --no-restore
 
+  tests:
+    name: Automated Tests
+    needs: build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Restore dependencies
+        run: dotnet restore AutoServiceAW.sln
+
       - name: Run automated tests
-        run: dotnet test AutoServiceAW.sln --configuration Release --no-build --verbosity normal
+        run: dotnet test AutoServiceAW.sln --configuration Release --no-restore --verbosity normal
+
+  quality:
+    name: SonarQube Quality Gate
+    needs: tests
+    runs-on: ubuntu-latest
+
+    # Analyze trusted pull requests and integration branches.
+    if: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop')) }}
+
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Install SonarScanner and coverage tools
+        run: |
+          dotnet tool install --global dotnet-sonarscanner
+          dotnet tool install --global dotnet-coverage
+
+      - name: Restore dependencies
+        run: dotnet restore AutoServiceAW.sln
+
+      - name: Begin SonarQube analysis
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        run: |
+          dotnet sonarscanner begin \
+            /k:"upc-shift-tech-solutions-team-1_autoservice-backend" \
+            /o:"upc-shift-tech-solutions-team-1" \
+            /d:sonar.host.url="https://sonarcloud.io" \
+            /d:sonar.token="$SONAR_TOKEN" \
+            /d:sonar.cs.vscoveragexml.reportsPaths="coverage.xml" \
+            /d:sonar.qualitygate.wait=true
+
+      - name: Build solution for analysis
+        run: dotnet build AutoServiceAW.sln --configuration Release --no-restore
+
+      - name: Run tests and collect coverage
+        run: |
+          dotnet-coverage collect \
+            "dotnet test AutoServiceAW.sln --configuration Release --no-build --verbosity normal" \
+            -f xml \
+            -o coverage.xml
+          test -s coverage.xml
+
+      - name: Complete SonarQube analysis
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        run: dotnet sonarscanner end /d:sonar.token="$SONAR_TOKEN"
