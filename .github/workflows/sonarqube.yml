@@ -2,15 +2,7 @@
 name: Backend SonarQube Analysis
 
 on:
-  push:
-    branches:
-      - main
-      - develop
-      - feature/backend-sonarqube-ci
-  pull_request:
-    branches:
-      - main
-      - develop
+  workflow_dispatch:
 
 permissions:
   contents: read
